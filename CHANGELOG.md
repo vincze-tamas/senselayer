@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use a literal protected-master checkout with a fail-closed exact-commit check before executing the privileged controller; add regression tests for checkout trust and branch movement.
+
 - Add Python/Windows PowerShell CI and a trusted-base, fail-closed merge controller requiring exact-head Codex CODE review plus authenticated native CodeQL analysis and an active no-bypass medium-or-higher security ruleset, strict/admin branch protection, protected-path/manual bootstrap exclusions, and offline regression tests. Codex SECURITY is advisory; runner-token access, native completion-event delivery, and live merge enforcement remain activation gates. No deployment automation is included.
 - Pin the normalized CodeQL policy to a trusted administrative no-bypass attestation without adding runner admin credentials; reconcile all open master PRs on every authenticated wakeup with bounded scheduled recovery, and document operator-authorized protected-path maintenance that temporarily removes only the Codex context while preserving native CodeQL and CI. Local regression coverage does not claim live acceptance.
 

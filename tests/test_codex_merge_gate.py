@@ -1096,7 +1096,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertIn("workflows: [CI, CodeQL]", workflow)
         self.assertIn("security-events: read", workflow)
         self.assertIn("permissions: {}", workflow)
-        self.assertIn("ref: ${{ steps.trusted.outputs.sha }}", workflow)
+        self.assertIn("ref: refs/heads/master", workflow)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$TRUSTED_BASE_SHA"', workflow)
         self.assertIn("sparse-checkout: |\n            scripts/codex_merge_gate.py\n"
                       "            .github/codeql-ruleset-attestation.json", workflow)
         self.assertIn("schedule:\n    - cron: '" + gate.RECONCILE_SCHEDULE + "'", workflow)

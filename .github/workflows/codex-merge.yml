@@ -44,8 +44,8 @@ jobs:
       checks: read
       security-events: read
     steps:
-      # Inline code is part of the trusted workflow, not the PR. Resolve master
-      # from the fixed repository API, then checkout that immutable full SHA.
+      # Resolve the expected master commit. Checkout uses a literal trusted ref;
+      # a separate check rejects branch movement before any repository code runs.
       - name: Resolve trusted default commit
         id: trusted
         env:
@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: vincze-tamas/senselayer
-          ref: ${{ steps.trusted.outputs.sha }}
+          ref: refs/heads/master
           persist-credentials: false
           submodules: false
           lfs: false
@@ -88,6 +88,14 @@ jobs:
             scripts/codex_merge_gate.py
             .github/codeql-ruleset-attestation.json
           sparse-checkout-cone-mode: false
+      - name: Verify trusted checkout before execution
+        env:
+          TRUSTED_BASE_SHA: ${{ steps.trusted.outputs.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TRUSTED_BASE_SHA" || {
+            printf '%s\n' 'Trusted master moved during checkout; refusing execution.' >&2
+            exit 1
+          }
       - name: Evaluate and reconcile
         env:
           GITHUB_TOKEN: ${{ github.token }}
