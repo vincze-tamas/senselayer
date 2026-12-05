@@ -171,9 +171,9 @@ class SyntheticAPI(gate.API):
             return {"total_count": len(self.codeql_jobs), "jobs": copy.deepcopy(self.codeql_jobs)}, {}
         if route == "/code-scanning/analyses":
             query = gate.urllib.parse.parse_qs(gate.urllib.parse.urlsplit(path).query)
-            assert query["ref"] == [f"refs/pull/{NUMBER}/merge"]
+            assert query["ref"][0] in {f"refs/pull/{NUMBER}/head", f"refs/pull/{NUMBER}/merge"}
             assert query["tool_name"] == ["CodeQL"]
-            return copy.deepcopy(self.analyses), {}
+            return copy.deepcopy([a for a in self.analyses if a.get("ref", query["ref"][0]) == query["ref"][0]]), {}
         if route == f"/rulesets/{gate.CODEQL_RULESET_ID}":
             return copy.deepcopy(self.ruleset), {}
         if route == "/rules/branches/master":
@@ -615,6 +615,12 @@ class MergeTests(unittest.TestCase):
                                    "head_sha": HEAD, "status": "queued", "conclusion": None})
         self.assertTrue(self.run_gate(api), self.gate_output)
 
+    def test_native_default_setup_head_ref_analysis_is_supported(self):
+        api = SyntheticAPI()
+        api.analyses[0]["ref"] = f"refs/pull/{NUMBER}/head"
+        api.analyses[0]["commit_sha"] = HEAD
+        self.assertTrue(self.run_gate(api), self.gate_output)
+
     def test_codeql_job_and_check_must_match_latest_attempt(self):
         for field, value in (("run_id", 1), ("run_attempt", 2), ("head_sha", HEAD),
                              ("status", "in_progress"), ("conclusion", "skipped"), ("id", True)):
@@ -645,7 +651,8 @@ class MergeTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 api = SyntheticAPI()
                 api.analyses[0][field] = value
-                self.assert_blocked(api, "stale, failed, or foreign CodeQL analysis")
+                self.assert_blocked(api, "missing Python CodeQL PR analysis" if field == "ref" else
+                                    "stale, failed, or foreign CodeQL analysis")
         for analyses in ([], [{"id": 701, "category": "/language:javascript"}]):
             api = SyntheticAPI()
             api.analyses = analyses

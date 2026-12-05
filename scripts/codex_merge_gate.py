@@ -429,13 +429,15 @@ def validate_codeql(api, number, head, base, tested_sha):
             (check.get("pull_requests") == [] or
              pr_binding(check.get("pull_requests"), number, head, base)),
             "untrusted CodeQL check")
-    ref = f"refs/pull/{number}/merge"
-    analyses = api.pages(f"{PREFIX}/code-scanning/analyses?" + urllib.parse.urlencode({
-        "ref": ref, "tool_name": "CodeQL"}))
+    refs = {f"refs/pull/{number}/head", f"refs/pull/{number}/merge"}
+    analyses = []
+    for ref in sorted(refs):
+        analyses.extend(api.pages(f"{PREFIX}/code-scanning/analyses?" + urllib.parse.urlencode({
+            "ref": ref, "tool_name": "CodeQL"})))
     matching = [a for a in analyses if a.get("category") == "/language:python"]
     require(bool(matching), "missing Python CodeQL PR analysis")
     analysis = max(matching, key=lambda a: a["id"])
-    require(integer(analysis.get("id")) and analysis.get("ref") == ref and
+    require(integer(analysis.get("id")) and analysis.get("ref") in refs and
             analysis.get("commit_sha") in candidates and
             analysis.get("tool", {}).get("name") == "CodeQL" and
             analysis.get("analysis_key") == CODEQL_PATH + ":analyze" and
