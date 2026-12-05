@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "operator_audited_no_bypass": true,
+  "operator_audited_strict_admin_protection": true,
   "bypass_actors": [],
   "audit_basis": "Administrative CLI inspection recorded on 2026-12-05 in docs/automation.md. Operator must re-audit before activation and after any ruleset edit.",
   "policy": {
