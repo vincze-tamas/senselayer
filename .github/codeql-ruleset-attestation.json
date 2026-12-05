@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "operator_audited_no_bypass": true,
+  "bypass_actors": [],
+  "audit_basis": "Administrative CLI inspection recorded on 2026-12-05 in docs/automation.md. Operator must re-audit before activation and after any ruleset edit.",
+  "policy": {
+    "id": 28822084,
+    "target": "branch",
+    "source_type": "Repository",
+    "source": "vincze-tamas/senselayer",
+    "enforcement": "active",
+    "conditions": {
+      "ref_name": {
+        "include": ["refs/heads/master"],
+        "exclude": []
+      }
+    },
+    "rules": [
+      {
+        "type": "code_scanning",
+        "parameters": {
+          "code_scanning_tools": [
+            {
+              "tool": "CodeQL",
+              "security_alerts_threshold": "medium_or_higher",
+              "alerts_threshold": "errors"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
