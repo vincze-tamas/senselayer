@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add minimal Python and Windows PowerShell syntax CI and document the manual-only automation bootstrap and planned fail-closed Codex gate.
+
 - Move the SenseLayer runtime target from `dn-platform-01` to `dn-dev-01`.
 - Bind receiver and dashboard exclusively to loopback and expose them only through SSH local forwarding.
 - Add a supervised Muse 2/LSL collector with automatic tunnel, BLE and stream recovery.
