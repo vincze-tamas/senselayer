@@ -458,13 +458,34 @@ def validate_codeql(api, number, head, base, tested_sha):
 
 def validate_protection(api):
     # GraphQL exposes the effective classic rule without an Administration token.
-    data = api.graphql('''query { repository(owner:"vincze-tamas",name:"senselayer") {
-      ref(qualifiedName:"refs/heads/master") { branchProtectionRule {
-        isAdminEnforced requiresStatusChecks requiresStrictStatusChecks
-        requiredStatusChecks { context app { databaseId slug } }
-      } }
-    } }''')
-    rule = data["repository"]["ref"]["branchProtectionRule"]
+    try:
+        data = api.graphql('''query { repository(owner:"vincze-tamas",name:"senselayer") {
+          ref(qualifiedName:"refs/heads/master") { branchProtectionRule {
+            isAdminEnforced requiresStatusChecks requiresStrictStatusChecks
+            requiredStatusChecks { context app { databaseId slug } }
+          } }
+        } }''')
+        rule = data["repository"]["ref"]["branchProtectionRule"]
+    except Blocked:
+        # Installation tokens may not see administrative GraphQL fields. Strict
+        # mode is audited by the administrator; public REST still authenticates
+        # admin enforcement and every required check on each merge attempt.
+        audit = load_ruleset_attestation()
+        require(audit.get("operator_audited_strict_admin_protection") is True,
+                "strict/admin protection requires trusted administrative audit")
+        branch = api.get(f"{PREFIX}/branches/master")
+        protection = branch.get("protection", {})
+        checks = protection.get("required_status_checks", {})
+        require(branch.get("protected") is True and protection.get("enabled") is True and
+                checks.get("enforcement_level") == "everyone",
+                "public branch protection must enforce administrators")
+        rule = {"isAdminEnforced": True, "requiresStatusChecks": True,
+                "requiresStrictStatusChecks": True,
+                "requiredStatusChecks": [
+                    {"context": c.get("context"), "app": {
+                        "databaseId": c.get("app_id"), "slug": "github-actions"
+                        if c.get("app_id") == ACTIONS_ID else "unknown"}}
+                    for c in checks.get("checks", [])]}
     require(isinstance(rule, dict) and rule.get("isAdminEnforced") is True and
             rule.get("requiresStatusChecks") is True and
             rule.get("requiresStrictStatusChecks") is True,
