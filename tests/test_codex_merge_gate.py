@@ -615,6 +615,11 @@ class MergeTests(unittest.TestCase):
                                    "head_sha": HEAD, "status": "queued", "conclusion": None})
         self.assertTrue(self.run_gate(api), self.gate_output)
 
+    def test_native_multilanguage_upload_analysis_is_supported(self):
+        api = SyntheticAPI()
+        api.analyses[0]["analysis_key"] = gate.CODEQL_PATH + ":upload"
+        self.assertTrue(self.run_gate(api), self.gate_output)
+
     def test_native_default_setup_head_ref_analysis_is_supported(self):
         api = SyntheticAPI()
         api.analyses[0]["ref"] = f"refs/pull/{NUMBER}/head"

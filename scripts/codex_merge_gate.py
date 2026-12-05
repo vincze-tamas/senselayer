@@ -440,7 +440,7 @@ def validate_codeql(api, number, head, base, tested_sha):
     require(integer(analysis.get("id")) and analysis.get("ref") in refs and
             analysis.get("commit_sha") in candidates and
             analysis.get("tool", {}).get("name") == "CodeQL" and
-            analysis.get("analysis_key") == CODEQL_PATH + ":analyze" and
+            analysis.get("analysis_key") in {CODEQL_PATH + ":analyze", CODEQL_PATH + ":upload"} and
             analysis.get("error") == "" and analysis.get("warning") == "" and
             integer(analysis.get("rules_count")), "stale, failed, or foreign CodeQL analysis")
     # Bind upload to the latest attempt, not an earlier scan of the same SHA.
