@@ -939,6 +939,25 @@ class LogTransportTests(unittest.TestCase):
 
 
 class AttestationTests(unittest.TestCase):
+    def test_runner_protection_visibility_uses_explicit_audit_and_public_checks(self):
+        api = SyntheticAPI()
+        original_get = api.get
+        branch = {"protected": True, "protection": {"enabled": True,
+                  "required_status_checks": {"enforcement_level": "everyone", "checks": [
+                      {"context": name, "app_id": gate.ACTIONS_ID}
+                      for name in gate.CI_JOBS | {gate.CONTEXT}]}}}
+        def get(path):
+            return copy.deepcopy(branch) if path.endswith("/branches/master") else original_get(path)
+        with patch.object(api, "graphql", side_effect=gate.Blocked("GraphQL evidence unavailable")), \
+             patch.object(api, "get", side_effect=get):
+            gate.validate_protection(api)
+            with patch.object(gate, "load_ruleset_attestation", return_value={}):
+                with self.assertRaises(gate.Blocked):
+                    gate.validate_protection(api)
+            branch["protection"]["required_status_checks"]["enforcement_level"] = "non_admins"
+            with self.assertRaises(gate.Blocked):
+                gate.validate_protection(api)
+
     def test_redacted_bypass_requires_exact_trusted_attestation(self):
         api = SyntheticAPI()
         del api.ruleset["bypass_actors"]

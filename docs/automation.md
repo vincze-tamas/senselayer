@@ -1,5 +1,16 @@
 # Automation pilot
 
+## Runner-token visibility
+
+The installed runner token can lack administrative GraphQL visibility. If that
+query is unavailable, the controller requires the trusted administrative audit
+of strict protection, and independently reads the public branch endpoint on
+every attempt to verify protection applies to everyone and that all required
+checks are bound to GitHub Actions. Strict-mode changes are an administrator
+trust boundary, like hidden ruleset bypass changes; re-audit after protection
+edits. The operator verified strict mode and administrator enforcement before
+installing this correction. No administrator credential is supplied to runners.
+
 ## Scope and activation status
 
 This pilot prepares CI and a fail-closed merge controller, **not deployment**.

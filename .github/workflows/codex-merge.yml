@@ -38,6 +38,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      issues: read
       statuses: write
       actions: read
       checks: read
