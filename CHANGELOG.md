@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a recording-only Muse observer CLI and standalone local UI: explicit sample units/channel names, replay timing and quality gates, resettable experimental alpha baseline, and JSON window logs with actuation permanently disabled.
+- Record the purchased robot target and the small offline MVP boundary; label synthetic evidence and keep real Muse/hardware acceptance separate.
+
 - Use a literal protected-master checkout with a fail-closed exact-commit check before executing the privileged controller; add regression tests for checkout trust and branch movement.
 
 - Add Python/Windows PowerShell CI and a trusted-base, fail-closed merge controller requiring exact-head Codex CODE review plus authenticated native CodeQL analysis and an active no-bypass medium-or-higher security ruleset, strict/admin branch protection, protected-path/manual bootstrap exclusions, and offline regression tests. Codex SECURITY is advisory; runner-token access, native completion-event delivery, and live merge enforcement remain activation gates. No deployment automation is included.
