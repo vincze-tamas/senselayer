@@ -2,6 +2,17 @@
 
 Muse 2 EEG collector, private receiver and dashboard. The receiver and dashboard are intentionally loopback-only on `dn-dev-01`; Windows reaches them through a pinned-host-key SSH tunnel.
 
+## Offline robot observer MVP
+
+The purchased 2WD / ESP32-S3-OV5640 / TB6612FNG robot remains the eventual target. The first implementation milestone is **recording-only**, with no motor or network output:
+
+```sh
+python -m pipeline.observer --demo --output demo-report.json
+python -m streamlit run observer_ui.py --server.address 127.0.0.1 --server.port 8502
+```
+
+See [the bounded observer specification and CSV format](docs/observer_mvp.md). The demo is explicitly synthetic; software-test success is not validation on real Muse data. This separate app does not replace the live dashboard.
+
 ## Roadmap
 
 - [Product roadmap](docs/ROADMAP.md)
