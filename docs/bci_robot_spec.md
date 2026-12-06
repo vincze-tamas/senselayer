@@ -14,8 +14,8 @@ Safety invariant: the host may request motion only while the link, source freshn
 Muse 2 (TP9, AF7, AF8, TP10; nominal 256 Hz)
   -> BLE acquisition / muselsl (existing status to be verified)
   -> LSL EEG stream
-  -> live_source adapter (planned; validate/freshness)
-  -> quality gate (eeg_quality.py; existing API/status to be verified)
+  -> raw LSL adapter (new, planned; strict validation/freshness)
+  -> feature-specific quality gate (existing eeg_quality.py API/status to be verified)
   -> feature extractor (planned; alpha, EOG, EMG, confidence)
   -> safety supervisor + FSM / command arbiter (planned)
   -> control UDP sender (planned; separate from video port)
@@ -23,7 +23,7 @@ Muse 2 (TP9, AF7, AF8, TP10; nominal 256 Hz)
   -> motor driver PWM (planned; zero on every fault)
 ```
 
-This is a proposed architecture, not a statement that the end-to-end pipeline exists. Modules shall exchange timestamped, typed records. Preserve original sample timestamp and monotonic receive time; never infer freshness solely from wall-clock time. The live_source adapter shall reject malformed channel maps, non-finite samples, impossible timestamps, and stale input. Only the safety supervisor/arbiter may produce motion commands. The ESP32 is the planned final authority for output limits and link timeout.
+This is a proposed architecture, not a statement that the end-to-end pipeline exists. The planned robot adapter is a new component that receives raw LSL samples directly and applies strict channel, timestamp, continuity, finite-value, and error handling. It is not the existing file/HTTP-based `LiveFileSource` path. Modules shall exchange typed records; preserve source timestamps for provenance, but do not compare sender wall-clock or monotonic timestamps against the ESP32 clock without a defined synchronization scheme. The ESP32 is the planned final authority for output limits and link timeout.
 
 Suggested feature frame: `t_monotonic`, `source_age_ms`, `quality_ok`, `alpha_relative[channel_pair]`, `eog_event`, `emg_left/right`, `confidence`, and fault flags. Missing or invalid features are unknown, not zero. Unknown state must not authorize motion.
 
@@ -41,80 +41,142 @@ Do not silently substitute missing channels or resample without recording the op
 
 ## 4. Signal processing and intent features
 
-All numeric cutoffs and thresholds are hypothetical calibration parameters, not universally valid physiological constants or validated detectors. Use per-session baselines, explicit confidence, hysteresis, and a quality gate. Filter design, order, phase behavior, window length, and artifact treatment must be documented and measured against replay fixtures. No classifier output overrides an emergency stop.
+All numeric cutoffs and thresholds are hypothetical calibration parameters, not universally valid physiological constants or validated detectors. Use per-session baselines, explicit confidence, hysteresis, and a feature-specific quality gate. Filter design, order, phase behavior, window length, and artifact treatment must be documented and measured against replay fixtures. No classifier output overrides an emergency stop.
 
 ### 4.1 Safety gate: alpha gating
 
-Compute 8–12 Hz band power from AF7/AF8 and/or TP9/TP10 using a documented window and PSD estimator. Relative alpha power is band power divided by a defined reference-band power over the same valid window; specify denominator, minimum denominator, and zero/near-zero behavior in implementation. Prefer dynamic per-session baseline calibration over a static fixed threshold: for example, record a hypothetical 5-second open-eyes and 5-second closed-eyes baseline and derive an individualized ratio and hysteresis. These durations and the resulting threshold are proposed only; both the protocol and thresholds require calibration and empirical validation for each setup/user. Recalibration conditions must be defined. Use persistence to avoid single-window noise trips, without delaying a safety stop once a configured trip is detected.
+Compute 8–12 Hz band power from AF7/AF8 and/or TP9/TP10 using a documented window and PSD estimator. Relative alpha power is band power divided by a defined reference-band power over the same valid window; specify denominator, minimum denominator, and zero/near-zero behavior in implementation. Prefer dynamic per-session baseline calibration over a static fixed threshold: for example, record a hypothetical 5-second open-eyes and 5-second closed-eyes baseline and derive an individualized ratio and hysteresis. These durations and the resulting threshold are proposed only; both the protocol and thresholds require calibration and empirical validation for each setup/user. Recalibration conditions must be defined. Persistence and hysteresis govern eligibility to arm and recovery after a trip; they do not debounce or postpone a detected safety stop. On detection, stop in the next processing cycle, with a maximum end-to-end stop-latency bound to be measured and recorded before any separately authorized actuation.
 
-The eye-closure-associated alpha feature is only a planned heuristic, not a reliable eye-state measurement. Alpha can vary for many reasons. It may only inhibit/stop motion; it must never by itself arm or start. Require signal quality and suitable channel availability, and treat ambiguous or invalid alpha as unsafe. Stop remains latched until explicit safe reset, then a separate deliberate re-arm.
+The eye-closure-associated alpha feature is only a planned heuristic, not a reliable eye-state measurement. Alpha can vary for many reasons. It may only inhibit/stop motion; it must never by itself arm or start. Require signal quality and suitable channel availability, and treat ambiguous, missing, or invalid alpha as unsafe and fail-closed. Stop remains latched until explicit safe reset, then a separate deliberate re-arm.
 
-### 4.2 EOG: double-blink trigger
+### 4.2 EOG: double-blink arm/disarm request
 
-Use AF7/AF8 bipolar derivation (AF7 minus AF8, with polarity/orientation recorded) and a planned blink-band/time-domain detector. Start/stop intent requires a deliberate double-blink event, not a single blink. A candidate inter-blink interval is 250–500 ms; this is hypothetical and must be measured/calibrated, as must amplitude, duration, detection threshold, and the event time window. Explicitly calibrate thresholds for the user and electrode/signal conditions; no threshold or detector performance is validated here. Apply baseline correction, artifact/railing checks, refractory/debounce, stable-quality gating, and clear handling of prolonged/repeated blinks. A double blink may request an IDLE/ARMED_STOPPED transition only while stationary and never directly command motion. It cannot clear EMERGENCY_STOP; reset and re-arm remain separate actions, with the physical E-stop retained.
+Use AF7/AF8 bipolar derivation (AF7 minus AF8, with polarity/orientation recorded) and a planned blink-band/time-domain detector. A deliberate double blink may request only the IDLE <-> ARMED_STOPPED arm/disarm transition while stationary; it is never a start-motion command and never directly commands physical motion. It is not a reset signal. A candidate inter-blink interval is 250–500 ms; this is hypothetical and must be measured/calibrated, as must amplitude, duration, detection threshold, and event time window. Explicitly calibrate thresholds for the user and electrode/signal conditions; no threshold or detector performance is validated here. Apply baseline correction, artifact/railing checks, refractory/debounce, stable-quality gating, and clear handling of prolonged/repeated blinks. It cannot clear EMERGENCY_STOP or DISCONNECTED; reset and re-arm remain separate actions, with the physical E-stop retained.
 
 ### 4.3 EMG-like activity: clench/chew intent
 
-On TP9/TP10 temporal channels, a planned extractor may compute 20–50 Hz high-frequency power over valid windows and compare it with calibrated resting baseline. These scalp EEG electrodes are not dedicated facial EMG sensors. Bilateral temporal asymmetry (TP9 versus TP10) as a left/right jaw-muscle discriminator is particularly vulnerable to cross-talk, placement/contact variation, motion artifacts, and non-independent muscle pickup; do not assume it reliably indicates turn direction. Prefer a sequential state-change scheme (one validated signal advances direction/state) or allow direction reversal only through user-specific calibration with ambiguity rejection and measured validation. Simultaneous/conflicting or uncertain activity must stop, not guess. Any thresholds, intervals, mapping, and performance remain hypothetical and calibration-dependent. Constrain any future authorized testing; no reliable intent detection is claimed.
+On TP9/TP10 temporal channels, a planned extractor may compute 20–50 Hz high-frequency power over valid windows and compare it with calibrated resting baseline. These scalp EEG electrodes are not dedicated facial EMG sensors. Bilateral temporal asymmetry (TP9 versus TP10) as a left/right jaw-muscle discriminator is particularly vulnerable to cross-talk, placement/contact variation, motion artifacts, and non-independent muscle pickup; do not assume it reliably indicates turn direction. Prefer a sequential state-change scheme (one validated signal advances direction/state) or allow direction reversal only through user-specific calibration with ambiguity rejection and measured validation. Simultaneous/conflicting or uncertain activity must stop, not guess. The repository quality implementation is reported to treat a 30–45 Hz ratio >= 0.20 `high_frequency_noise` flag as blocking; the overlap with this proposed feature does not establish that every clench is rejected. Until feature-specific quality gating or calibration is implemented and independently reviewed, EMG-based turning is fail-closed for actuation: disabled or simulation-only. Owner decision remains open: exclude EMG turning from v1, or define a reviewed feature-specific quality contract and calibration path. No integrity check may be weakened to permit intent recognition. Any thresholds, intervals, mapping, and performance remain hypothetical and calibration-dependent.
 
 ## 5. FSM and arbitration
 
 ### 5.1 States
 
-- DISCONNECTED: no valid live source or actuator link; output stop.
+- DISCONNECTED: no valid live source or actuator link; output stop, latched until reconnection and external operator reset.
 - IDLE: connected and quality monitored, not armed; output stop.
 - ARMED_STOPPED: explicitly armed, stationary; output stop pending valid intent.
-- MOVING_FORWARD: bounded forward command under continuous safety supervision (planned only).
+- MOVING_FORWARD: bounded forward command under continuous safety supervision (planned only; authorization decision below remains open).
 - TURNING_LEFT / TURNING_RIGHT: bounded differential wheel request (planned only); return to forward only after turn intent releases or configured short duration expires.
-- EMERGENCY_STOP: latched zero-output state; highest priority, explicit reset and separate re-arm required.
+- EMERGENCY_STOP: latched zero-output state; highest priority, external operator reset and separate re-arm required.
 
-### 5.2 Transition policy
+### 5.2 Fault-class and transition policy
 
-- Any state -> EMERGENCY_STOP on alpha safety trip, invalid/poor signal quality, stale samples, malformed feature frame, contradictory intent, operator stop, UDP/ESP32 fault, or watchdog/link fault. Source/link failures may also enter DISCONNECTED, but output must be zero immediately.
-- DISCONNECTED -> IDLE only after source and controller are present, fresh, valid, and stable for a configured qualification interval; never auto-arm.
+| Fault/event class | Required state/output | Clearing condition |
+|---|---|---|
+| Critical/integrity fault: non-finite (NaN/Inf), flatline, railing/saturation, data gap, channel-map mismatch, invalid/uncertain alpha, CRC failure, watchdog expiry, malformed frame, controller/driver fault | EMERGENCY_STOP; latched, zero output immediately (fail-closed) | External non-EEG operator RESET after fault clearance; then separate RE-ARM |
+| BLE/network/source or actuator-link loss | DISCONNECTED; latched, zero output immediately | Link/source restored and valid, then external non-EEG operator RESET; then separate RE-ARM |
+| Valid deliberate disarm/stop | IDLE when not fault-latched; zero output | Separate deliberate RE-ARM |
+| Normal valid operation | State transition only under all interlocks and positive authorization | No fault/reset bypass permitted |
+
+Any state -> EMERGENCY_STOP on alpha safety trip, invalid/poor signal quality, stale samples, malformed feature frame, contradictory intent, operator stop, UDP/ESP32 fault, or watchdog/link fault. Source/link loss is classified as DISCONNECTED, also latched; either path commands zero immediately. DISCONNECTED -> IDLE is never automatic: reconnection alone cannot clear the latch; successful reconnection plus external operator RESET is required. RESET clears a fault latch to IDLE only; it does not arm. Only a non-EEG external operator input (for example, an explicitly authorized CLI/UI action) may issue RESET for EMERGENCY_STOP or DISCONNECTED. EEG/EOG/EMG signals must never issue RESET. RE-ARM is a separate deliberate action after reset and all interlocks pass; a blink may request arm/disarm only as specified in §4.2 and cannot reset a fault.
+
+ESP32 startup and every reboot shall begin latched and DISARMED, with motor outputs disabled/zero. Reconnection, packet return, sequence advancement, or a new session alone must not clear the latch or resume motion; require the defined external reset and separate re-arm handshake.
+
 - IDLE -> ARMED_STOPPED only on deliberate validated arm event and all interlocks passing.
-- ARMED_STOPPED -> MOVING_FORWARD only on deliberate, validated forward intent, with all gates passing; otherwise remain stopped.
-- MOVING_FORWARD -> TURNING_LEFT/RIGHT only on one unambiguous validated turn event or calibrated sequential direction-change action; bilateral asymmetry alone is not a validated mapping. Ambiguous intent -> stop/EMERGENCY_STOP according to fault severity.
-- TURNING_LEFT/RIGHT -> MOVING_FORWARD on release/expiry and fresh valid forward authorization; otherwise -> ARMED_STOPPED.
-- Any non-emergency state -> IDLE on normal disarm/stop event. EMERGENCY_STOP -> IDLE only through explicit reset after fault clearance and deliberate reset action; then require a separate arm event.
+- ARMED_STOPPED -> MOVING_FORWARD only if a separately defined positive forward authorization is present for the current heartbeat and all gates pass; otherwise remain stopped.
+- MOVING_FORWARD -> TURNING_LEFT/RIGHT only on one unambiguous validated turn event or calibrated sequential direction-change action; bilateral asymmetry alone is not a validated mapping. Ambiguous intent -> stop/EMERGENCY_STOP according to the fault table.
+- TURNING_LEFT/RIGHT -> MOVING_FORWARD only with fresh valid forward authorization; otherwise -> ARMED_STOPPED.
 
-Arbitration priority, highest first: physical E-stop / ESP32 fault; host emergency stop and safety gate; stale/invalid quality; disarm/stop; motion intent; no intent. At every heartbeat, absence of current positive motion authorization means zero output. Do not retain a prior nonzero command through dropped frames.
+Arbitration priority, highest first: physical E-stop / ESP32 fault; host emergency stop and safety gate; stale/invalid quality; disarm/stop; motion intent; no intent. At every heartbeat, absence of current positive authorization means zero output immediately. Do not retain a prior nonzero command through dropped frames.
 
 ### 5.3 Debounce and cooldown
 
-All candidate values are hypothetical bench/replay tuning parameters, not measured or validated. Separate event qualification from safety response. Candidate feature windows 250–500 ms, event debounce 300–500 ms, refractory 500–800 ms, turn maximum 300–600 ms, source freshness limit 150 ms, and quality recovery at least 1 s require measurement and calibration. Safety stop must not be delayed by debounce/cooldown. Expose configured values and log them; do not represent these examples as demonstrated latency or safety.
+All candidate values are hypothetical bench/replay tuning parameters, not measured or validated. Separate event qualification from safety response. Candidate feature windows 250–500 ms, event debounce 300–500 ms, refractory 500–800 ms, turn maximum 300–600 ms, source freshness limit 150 ms, and quality recovery at least 1 s require measurement and calibration. Safety stop must not be delayed by debounce/cooldown; alpha trip response follows §4.1. Expose configured values and log them; do not represent these examples as demonstrated latency or safety.
 
 ## 6. UDP protocol and actuator behavior
 
-Primary planned control protocol: a fixed 16-byte binary struct, preferred over minimal JSON to reduce parsing work and parsing latency/jitter. Proposed byte layout (network/big-endian; confirm and freeze during implementation): `magic` 2 bytes, `seq` 2 bytes, `cmd` 1 byte, `speed_l` 2 bytes signed, `speed_r` 2 bytes signed, `flags` 1 byte, `crc16` 2 bytes. These fields total 12 bytes, so reserve 4 bytes explicitly as zero-filled reserved/version-extension bytes to reach exactly 16 bytes; receiver must reject nonzero reserved bytes until defined. CRC-16 covers the preceding 14 bytes, with polynomial/initialization/reflection/final-XOR to be specified and tested before implementation. `magic`, enum values, signed scaling/ranges, sequence wrap policy, flags, and protocol version semantics must likewise be specified before implementation; this is a design proposal, not an implemented wire contract. Do not silently transmit the 12-byte fields as a 16-byte packet without the reserved bytes. JSON is optional for diagnostics/bench bring-up, not the primary control protocol; strict bounded parsing required if used.
+Primary planned control protocol: a fixed 16-byte binary struct, preferred over minimal JSON to reduce parsing work and parsing latency/jitter. Proposed byte layout (network/big-endian; field semantics and CRC parameters require independent review and implementation validation):
 
-Reject wrong length/magic, unsupported command/version semantics, nonzero reserved bytes, bad CRC, duplicate/old sequence, out-of-range speeds, and stale input. Bind to configured peer/interface. Control UDP and OV5640 MJPEG video shall use separate ports. Where feasible, isolate control and video work on separate ESP32 processor cores/tasks; core affinity and network scheduling are planned choices requiring measurement, not a latency guarantee. Video load must not starve control processing; no predictable latency claim is made without measurement.
+| Byte offset | Field | Width/type | Required encoding |
+|---|---|---|---|
+| 0..1 | magic | 2 bytes | `0xBC 0x01` |
+| 2..3 | session_id / epoch | 2 bytes | unsigned session/epoch identifier; lifecycle and uniqueness rules must be defined |
+| 4..5 | sequence_number | uint16 | monotonically increasing within session; wrap per RFC 1982 serial-number arithmetic |
+| 6 | cmd / state | 1 byte | enum mapping must be defined before implementation |
+| 7..8 | speed_l | int16 | network byte order; scaling/range must be defined before implementation |
+| 9..10 | speed_r | int16 | network byte order; scaling/range must be defined before implementation |
+| 11 | flags | 1 byte | defined bits only (e.g. fail_safe, heartbeat_ack); unknown bits rejected |
+| 12..13 | reserved | 2 bytes | `0x0000`; nonzero rejected until a reviewed extension defines them |
+| 14..15 | crc16 | uint16 | CRC-16-CCITT over exactly bytes 0..13, in network byte order; algorithm parameters/output convention must be fixed before implementation |
+
+The CRC covers exactly the preceding 14 bytes (offsets 0 through 13); it does not cover bytes 14–15. The table totals exactly 16 bytes. `session_id` lifecycle/uniqueness, command enum, speed scaling/ranges, flag bits, CRC polynomial/init/reflection/final-XOR conventions, and protocol evolution must be finalized and reviewed before implementation; this is a proposed wire specification, not an implemented or validated contract. Do not interpret reserved bytes as a version until that extension is explicitly defined.
+
+Receiver checks, in order before watchdog refresh or command acceptance: exact 16-byte length and magic; CRC over bytes 0..13; known command/flags and zero reserved bytes; session/epoch matches the active session established through the reset/re-arm handshake; sequence is new and serially forward under the RFC 1982 wrap rule (duplicates, old values, and prior-session frames rejected); wheel bounds; then record local ESP32 monotonic arrival time and update watchdog only for a fully valid frame. The ESP32 measures inter-arrival time on its own local clock; it does not compare sender wall-clock/monotonic timestamps absent a defined synchronization scheme. Watchdog expiry at 300 ms commands zero and latches fault; packet return alone never resumes motion. Sequence checks do not independently prove source-sample freshness; the source-to-actuator latency budget and session handshake are also required.
+
+Bind to configured peer/interface. Control UDP and OV5640 MJPEG video shall use separate ports. Where feasible, isolate control and video work on separate ESP32 processor cores/tasks; core affinity and network scheduling are planned choices requiring measurement, not a latency guarantee. Video load must not starve control processing; no predictable latency claim is made without measurement.
 
 Heartbeat candidate: complete current command every 100 ms (10 Hz), including explicit zero-speed frames while stopped; this rate is planned and not validated. Increment sequence each transmitted frame; discard late packets rather than queue old motion for retransmission. UDP delivery is not guaranteed; receiver watchdog is mandatory.
 
 Planned ESP32-S3 requirements:
-- Validate packet length, protocol, CRC, sequence freshness, command, and wheel bounds before updating watchdog.
-- Only a fully valid frame resets the candidate 300 ms watchdog; timeout value requires measurement. Valid stop sets both outputs to zero immediately.
-- Missing valid packets, receiver/driver/internal fault -> both PWM outputs zero and fault latched; packet return does not resume motion. Require safe explicit reset followed by separate re-arm.
-- Clamp outputs independently of host values. Firmware must define polarity, zero PWM, startup pin state, brownout, and driver-enable interlock and verify before any separately authorized physical test.
+- Validate packet length, protocol, CRC, active session, sequence freshness, command, flags, reserved bytes, and wheel bounds before updating watchdog.
+- Only a fully valid frame resets the 300 ms watchdog; expiry commands zero and latches DISCONNECTED or EMERGENCY_STOP according to the fault table. The 300 ms value is a required test target here, not a measured latency/safety claim.
+- Valid stop sets both outputs to zero immediately. Missing valid packets or receiver/driver/internal fault -> both PWM outputs zero and fault latched; packet return does not resume motion. Require external safe RESET followed by separate RE-ARM.
+- At power-on and reboot, latch and DISARM; motor outputs disabled/zero until external reset and separate re-arm handshake.
+- Clamp outputs independently of host values. Firmware must define polarity, zero PWM, startup pin state, brownout, and driver-enable interlock; verify before any separately authorized physical test.
 - Physical E-stop must independently remove motor enable/power; this is a required design constraint, not a claim that hardware exists or has been validated.
 
 CRC detects accidental corruption, not malicious modification. UDP is not authenticated; use an isolated trusted network or authenticated transport if threat model requires it. No network security claim is made.
 
 ## 7. Quality, faults, and fail-closed behavior
 
-Integrate `eeg_quality.py` as the single source of sample quality assessment where available. Confirm actual API and semantics; this document does not assert repository behavior. Quality checks should cover available contact indicators, railed/saturated samples, missing channels, flatline, clipping, non-finite values, gaps, excessive noise/artifact, source age, and channel-map mismatch. Thresholds and reason codes are planned configuration requiring calibration.
+Quality policy is feature-specific and must not weaken integrity protection:
 
-On any quality failure: cancel motion intent, transmit zero-speed heartbeat if transport is available, and enter stopped/fault state; if source/link freshness is lost, the planned ESP32 watchdog independently stops. Never fill gaps with valid zeros, hold previous command, fall back to simulated data, or automatically resume. Recovery requires continuous valid qualification, explicit fault clearance, and separate deliberate re-arm. Logs should include timestamps, state changes, quality reasons, sequence numbers, and stop causes with minimal EEG retention and configurable raw-data policy.
+| Input/condition | Required treatment |
+|---|---|
+| Non-finite values, flatline, railing/clipping, data gaps, invalid channel map, malformed timestamps/records | Integrity failure: block all intent features, immediate fail-closed stop and latched fault; never reinterpret as physiological intent |
+| Blinking/EOG-like artifact | May be considered only by the calibrated EOG feature path under stable integrity/quality conditions; it cannot clear faults or authorize motion directly |
+| Clench/EMG-like activity | Candidate feature only; the reported `high_frequency_noise` blocking flag (30–45 Hz ratio >= 0.20) overlaps the proposed 20–50 Hz feature. Until feature-specific gating/calibration is implemented and reviewed, turning is disabled/simulation-only; do not relax integrity checks |
+| Alpha safety feature | Valid, quality-qualified feature may inhibit; missing, invalid, ambiguous, or uncertain value is unsafe and stops |
+
+The cited repository `eeg_quality.py` is an existing API whose exact semantics must be verified; the review evidence reports the `high_frequency_noise` condition as blocking. Feature-specific policy does not permit bypassing non-finite, flatline, railing, gap, or channel-map integrity checks. Existing file/HTTP-based modules are not suitable and must not be used for real-time intervention decisions: `sources/live_source.py` / `LiveFileSource` consumes a file-oriented path, `scripts/muse2_edge_collector.py` is not the specified direct raw-LSL adapter, and `pipeline/processor.py` uses 0.0 for missing bands according to the review evidence. The new robot adapter specified in §2 must receive raw LSL samples directly and reject invalid/unknown data rather than substituting values.
+
+On any quality failure: cancel motion intent, command zero if transport is available, and enter the latched state in §5.2; if source/link freshness is lost, the planned ESP32 watchdog independently stops. Never fill gaps with valid zeros, hold previous command, fall back to simulated data, or automatically resume. Recovery requires continuous valid qualification, external operator reset where fault-latched, and separate deliberate re-arm. Logs should include timestamps, state changes, quality reasons, session/sequence numbers, and stop causes with minimal EEG retention and configurable raw-data policy.
 
 ## 8. Configuration, observability, and validation
 
-Centralize sample-rate expectations, channel map, filters, windows, baselines, thresholds, hysteresis, debounce/cooldown, speed limits, UDP peer/protocol, and watchdog. Validate configuration at startup; invalid/missing safety settings prevent arming. Record software/config version and calibration provenance. These are planned requirements, not assertions of existing implementation.
+Centralize sample-rate expectations, channel map, filters, windows, baselines, thresholds, hysteresis, debounce/cooldown, speed limits, UDP peer/protocol, session lifecycle, sequence arithmetic, and watchdog. Validate configuration at startup; invalid/missing safety settings prevent arming. Record software/config version and calibration provenance. These are planned requirements, not assertions of existing implementation.
 
-Before any future separately authorized live-actuation research, independent review and appropriately approved validation would be required. Suggested verification includes unit/replay/property tests, UDP loss/delay/duplication/reordering/corruption/watchdog tests, and measured end-to-end latency and false-positive/negative rates across users/sessions with predeclared acceptance criteria. No such testing or validation is claimed by this document. This PR remains design documentation only; no merge, deployment, or physical operation is authorized.
+Before any future separately authorized live-actuation research, independent review and appropriately approved validation are required. The following checks are mandatory acceptance criteria for any future implementation/actuation review; none is claimed executed here:
+
+- Property test: reset does not auto-arm; RESET reaches IDLE only and RE-ARM is separately required.
+- Property test: EMERGENCY_STOP never outputs nonzero motor command.
+- Watchdog test: 300 ms without a fully valid frame causes fail-safe zero output and a latched fault.
+- Wheels-lifted HIL safety test under separately approved controlled conditions, before any floor/loaded operation.
+- Public-port/network-boundary inspection and test; verify only explicitly intended interfaces are exposed.
+- Rollback procedure and safety procedures documented and exercised in an appropriately controlled validation plan.
+- Methodological rule: don't tune and report on the same dataset; predeclare separation and acceptance criteria.
+- Deterministic replay requirement: assert zero output on every unsafe case.
+- Additional mandatory regression test: reset cannot bypass a latched DISCONNECTED/fault state; reconnection or packet return alone does not clear it.
+- Additional mandatory reboot/replay test: after ESP32/host restart, prior-session frames are rejected; a new session/epoch and separate re-arm handshake are required, including sequence-wrap boundary cases.
+- Additional mandatory EMG-versus-quality test: exercise the documented high-frequency blocking flag and feature-specific policy; demonstrate that integrity checks remain blocking and EMG turning stays disabled/simulation-only until reviewed gating/calibration criteria are satisfied.
+
+The additional three tests supplement and do not replace or make optional any preceding mandatory validation. No item may be downgraded to “suggested” or optional without an explicit owner decision; no such authorization is present. No tests, HIL, network inspection, measurements, or validation are claimed by this document or this PR. This PR remains design documentation only; no merge, deployment, or physical operation is authorized.
 
 ## 9. Existing versus planned; open implementation decisions
 
-The repository may contain named modules such as `live_source` or `eeg_quality.py`, but their presence, API, and behavior must be checked separately; naming a component here does not establish implementation or validation. Feature extraction, calibration, safety supervisor/FSM, binary UDP framing, ESP32 watchdog/interlocks, core separation, and physical E-stop are planned requirements unless independently verified. No code or hardware change is specified here.
+The repository may contain named modules such as `live_source` or `eeg_quality.py`, but their presence, API, and behavior must be checked separately; naming a component here does not establish implementation or validation. The existing file/HTTP path (`sources/live_source.py` / `LiveFileSource`, `scripts/muse2_edge_collector.py`, and `pipeline/processor.py` missing-band 0.0 behavior as reported by review) is not suitable and must not be used for real-time intervention decisions. The BCI robot adapter is a new planned component receiving raw LSL samples directly with strict validation and fail-closed error handling. Feature extraction, calibration, safety supervisor/FSM, binary UDP framing, ESP32 watchdog/interlocks, core separation, and physical E-stop are planned requirements unless independently verified. No code or hardware change is specified here.
 
-Before implementation, confirm actual LSL metadata/units; adapter and quality APIs; calibration method and per-user thresholds; filters/windows/PSD; exact 16-byte encoding, CRC parameters and versioning; peer/network settings; port/core/task separation; motor-driver semantics and physical E-stop wiring; and approval of any human-in-the-loop intent mapping. Until independently reviewed and verified, this remains a non-actuating research prototype design. Separate reset and re-arm, fail-closed behavior, and physical E-stop requirements remain intact.
+Before implementation, owner decisions and independent review are required for: (a) whether EMG turning is excluded from v1 or remains simulation-only pending a reviewed feature-specific quality/calibration contract; (b) whether forward motion is absent/simulation-only in v1 or requires an explicit non-EEG operator dead-man authorization renewed on every heartbeat; (c) the session/epoch uniqueness and reset/re-arm handshake; (d) measured end-to-end latency bounds and acceptance criteria; (e) calibration method and per-user thresholds; (f) filters/windows/PSD; (g) final CRC parameters and command/speed encoding; and (h) peer/network settings, port/core/task separation, motor-driver semantics, and physical E-stop wiring. Until independently reviewed and verified, this remains a non-actuating research prototype design. Separate reset and re-arm, fail-closed behavior, and physical E-stop requirements remain intact.
+
+### End-to-end freshness and stop-latency budget (values to be measured)
+
+| Segment | Required measurement | Bound/acceptance value |
+|---|---|---|
+| Muse acquisition/chunking | sample-to-chunk delay and jitter | To be measured; set before actuation review |
+| LSL transport | source-to-receive delay and loss/gap behavior | To be measured; set before actuation review |
+| Adapter/pipeline/feature and quality gate | processing and queueing delay, including worst case | To be measured; set before actuation review |
+| UDP sender/network | enqueue-to-ESP32-arrival delay, loss/reorder behavior | To be measured; set before actuation review |
+| ESP32 receive/arbitration | valid-frame-to-zero-output decision delay | To be measured; set before actuation review |
+| Motor driver/output stop | zero command to verified output de-energization | To be measured under separately approved conditions |
+| End-to-end stop path | source event to motor output zero, including all above segments | Maximum bound and acceptance criterion remain open; measure and review before any actuation |
+
+No numerical end-to-end latency, physiological reliability, hardware safety, or test result is asserted.
