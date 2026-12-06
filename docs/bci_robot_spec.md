@@ -147,6 +147,14 @@ Centralize sample-rate expectations, channel map, filters, windows, baselines, t
 
 Before any future separately authorized live-actuation research, independent review and appropriately approved validation are required. The following checks are mandatory acceptance criteria for any future implementation/actuation review; none is claimed executed here:
 
+1. Unit tests for filters, band power, relative-power denominator edge cases, event debouncing, quality failures, FSM transitions, priority arbitration, and packet serialization/CRC/bounds.
+2. Replay tests covering normal signals, blink/clench artifacts, eye-closure alpha excursions, missing/railed channels, timestamp gaps, noise, and conflicting features. Assert zero output on every unsafe or ambiguous case.
+3. Property/state tests: EMERGENCY_STOP never outputs nonzero; no state other than MOVING_FORWARD/TURNING_* can request nonzero; stale/invalid input cannot preserve motion; reset does not auto-arm.
+4. UDP integration tests for loss, delay, duplication, reordering, corruption, old sequence, malformed/oversized packet, wrong peer, and 300 ms watchdog expiration.
+5. Hardware-in-loop tests with wheels lifted, low current/speed limits, physical E-stop, reboot/brownout, motor driver fault, and recovery latching.
+6. Measure end-to-end latency and false positive/negative rates across users and sessions. Set acceptance thresholds before testing; do not tune and report on the same dataset only.
+7. Confirm deployments do not expose control ports publicly; document rollback and safe power-down procedure.
+
 - Property test: reset does not auto-arm; RESET reaches IDLE only and RE-ARM is separately required.
 - Property test: EMERGENCY_STOP never outputs nonzero motor command.
 - Watchdog test: 300 ms without a fully valid frame causes fail-safe zero output and a latched fault.
